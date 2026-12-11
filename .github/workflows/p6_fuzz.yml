@@ -8,23 +8,25 @@ on:
 jobs:
   lob-fuzz:
     name: LOB libfuzzer (60s)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Install clang + libfuzzer
+        # libfuzzer-15-dev does not exist on Ubuntu 24.04 (ubuntu-latest).
+        # The libFuzzer runtime for clang-18 ships in libclang-rt-18-dev.
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang libfuzzer-15-dev cmake ninja-build
+          sudo apt-get install -y clang-18 libclang-rt-18-dev cmake ninja-build
 
       - name: Build fuzz target
         run: |
           cmake -S . -B build_fuzz -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18
           cmake --build build_fuzz --target test_lob_fuzz_run -j2
           cp build_fuzz/engine/tests/test_lob_fuzz_run build_fuzz/lob_fuzzer
 

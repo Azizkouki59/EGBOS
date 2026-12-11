@@ -3,8 +3,13 @@
 # CI gates: P3 (unit), P4 (TSAN), P5 (latency regression)
 cmake_minimum_required(VERSION 3.27)
 
-# GoogleTest is already fetched by the root govcheck CMakeLists.
-# We just link against it here.
+# GoogleTest is fetched by the root CMakeLists. include(GoogleTest) must be
+# repeated in THIS directory scope: gtest_discover_tests() is a global function,
+# but the path of its discovery script is a directory-scoped variable. Without
+# this include the POST_BUILD discovery step ran `cmake -P ""` (a silent no-op),
+# no *_tests.cmake file was written, and ctest registered every engine test as
+# <target>_NOT_BUILT. (Same fix as EGBOS-V1.)
+include(GoogleTest)
 
 # ── SPSC Ring Tests (§15.2) ──
 # Pure header-only — no system dependencies required.
@@ -86,7 +91,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # GTest::gtest_main, which silently discards LLVMFuzzerTestOneInput and
   # runs 0 tests. This is the working fuzzer. Fixed in S6, requires clang.
   # -fsanitize=fuzzer is Clang-only; GCC does not support it.
-  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  # Not under ENABLE_TSAN: the harness needs -fsanitize=address, which clang
+  # refuses to combine with the global -fsanitize=thread. The fuzzer has its own
+  # dedicated job (p6_fuzz.yml) on a non-TSAN build.
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT ENABLE_TSAN)
     add_executable(test_lob_fuzz_run test_lob_fuzz.cpp ../l1/lob_engine.cpp ../l0/ingestor.cpp ../l0/binance_json_normalizer.cpp)
     target_link_libraries(test_lob_fuzz_run PRIVATE engine_core flatbuffers)
     target_compile_features(test_lob_fuzz_run PRIVATE cxx_std_20)
@@ -200,9 +208,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_features(test_netns_egress PRIVATE cxx_std_20)
   # Run each discovered GoogleTest case inside an isolated network namespace.
   # TEST_LAUNCHER is honored by gtest_discover_tests() for both discovery
-  # and execution (CMake >= 3.29).
-  set_property(TARGET test_netns_egress PROPERTY TEST_LAUNCHER
-               bwrap --unshare-net --dev-bind / /)
+  # and execution (CMake >= 3.29). Only set it when bwrap exists: otherwise
+  # POST_BUILD discovery cannot launch the binary and the whole build fails.
+  # Without bwrap (or on CMake < 3.29) the cases run in the host namespace and
+  # report ENVIRONMENT_BLOCKED skips — they never pass vacuously.
+  find_program(EGBOS_BWRAP bwrap)
+  if(EGBOS_BWRAP)
+    set_property(TARGET test_netns_egress PROPERTY TEST_LAUNCHER
+                 ${EGBOS_BWRAP} --unshare-net --dev-bind / /)
+  endif()
   gtest_discover_tests(test_netns_egress)
   # Binance Feed Listener + Trading Client tests.
   # Classification: DEVELOPMENT_TEST / LOCAL_SYNTHETIC — NOT LIVE_OPERATIONAL.

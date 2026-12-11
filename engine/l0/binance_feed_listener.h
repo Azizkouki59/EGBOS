@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <string>
 #include <atomic>
+#include <mutex>
 #include <functional>
 
 #if defined(__linux__)
@@ -125,8 +126,14 @@ private:
     std::atomic<uint64_t>      connect_attempts_{0};
     std::atomic<uint64_t>      connect_count_{0};
 
-    // TCP socket fd
+    // TCP socket fd. Written only by the run-loop thread (connect/cleanup), but
+    // request_stop() runs on another thread and must shutdown() it. fd_mu_
+    // serialises every fd_ write against request_stop(), so stop can never
+    // shutdown() an fd that was just closed (or reused by a new socket).
+    // The hot receive path only *reads* fd_ on the owning thread, lock-free.
+    // (Same fix as EGBOS-V1.)
     int fd_{-1};
+    std::mutex fd_mu_;
 
     // OpenSSL state (startup/connection only; not touched in hot receive path)
 #if defined(__linux__)

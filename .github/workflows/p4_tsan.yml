@@ -32,11 +32,10 @@ jobs:
             -DCMAKE_C_COMPILER=clang-17 \
             -DCMAKE_CXX_COMPILER=clang++-17 \
             -DENABLE_TSAN=ON
-          cmake --build build_tsan --target govcheck
-          cmake --build build_tsan --target govcheck_tests
-          cmake --build build_tsan --target pool_allocator_test
-          cmake --build build_tsan --target spsc_ring_test
-          cmake --build build_tsan --target wal_writer_test
+          # Build EVERY target: all engine GoogleTests and the S5 market-data
+          # binaries that ctest's S5MarketDataBoundary inspects. Building only a
+          # hand-picked subset left the engine tests registered as *_NOT_BUILT.
+          cmake --build build_tsan -j"$(nproc)"
 
       - name: "P4: Run Tests — TSAN (zero races required)"
         run: |
