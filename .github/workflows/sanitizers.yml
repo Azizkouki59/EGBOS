@@ -56,11 +56,11 @@ jobs:
             -DCMAKE_CXX_COMPILER=g++-13 \
             -DENABLE_ASAN=ON \
             -DENABLE_UBSAN=ON
-          cmake --build build_asan --target govcheck
-          cmake --build build_asan --target govcheck_tests
-          cmake --build build_asan --target pool_allocator_test
-          cmake --build build_asan --target spsc_ring_test
-          cmake --build build_asan --target wal_writer_test
+          # Build EVERY target: ctest registers all engine GoogleTests, flatbuffers'
+          # flattests and the S5 market-data binaries that S5MarketDataBoundary
+          # inspects. Building only 5 targets left 32 of them as *_NOT_BUILT /
+          # Not Run, which the missing pipefail used to hide. Same as EGBOS-V1.
+          cmake --build build_asan -j"$(nproc)"
 
       - name: "P3: Verify ASAN binaries"
         run: |
@@ -89,11 +89,11 @@ jobs:
             -DCMAKE_C_COMPILER=clang-17 \
             -DCMAKE_CXX_COMPILER=clang++-17 \
             -DENABLE_TSAN=ON
-          cmake --build build_tsan --target govcheck
-          cmake --build build_tsan --target govcheck_tests
-          cmake --build build_tsan --target pool_allocator_test
-          cmake --build build_tsan --target spsc_ring_test
-          cmake --build build_tsan --target wal_writer_test
+          # Build EVERY target: ctest registers all engine GoogleTests, flatbuffers'
+          # flattests and the S5 market-data binaries that S5MarketDataBoundary
+          # inspects. Building only 5 targets left 32 of them as *_NOT_BUILT /
+          # Not Run, which the missing pipefail used to hide. Same as EGBOS-V1.
+          cmake --build build_tsan -j"$(nproc)"
 
       - name: "P4: Verify TSAN binaries"
         run: |
