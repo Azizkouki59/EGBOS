@@ -6,6 +6,7 @@ on:
       - main
   schedule:
     - cron: '0 0 * * *' # Nightly at midnight
+  workflow_dispatch:
 
 jobs:
   nightly-sanitizers:
@@ -19,14 +20,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-13 g++-13 clang-17 clang++-17 cmake libssl-dev git
 
-      - name: Install FlatBuffers flatc >=24.3 (toolchain.lock flatc_min)
+      - name: Build FlatBuffers flatc from the pinned source (toolchain.lock flatc_min)
+        # The previous release-asset download (Linux.flatc.binary.g++-10.zip)
+        # does not exist for v24.3.25 (HTTP 404, wget exit 8). flatc v24.3.25 is
+        # already pinned by the root CMakeLists (FetchContent), so build exactly
+        # that version. Same fix as EGBOS-V1.
         run: |
-          FLATC_VERSION="24.3.25"
-          wget -q "https://github.com/google/flatbuffers/releases/download/v${FLATC_VERSION}/Linux.flatc.binary.g++-10.zip" -O /tmp/flatc.zip
-          unzip -q /tmp/flatc.zip -d /tmp/flatc_bin
-          sudo mv /tmp/flatc_bin/flatc /usr/local/bin/flatc
-          sudo chmod +x /usr/local/bin/flatc
-          flatc --version
+          cmake -B build_tools -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-13
+          cmake --build build_tools --target flatc -j"$(nproc)"
+          echo "EGBOS_FLATC=$PWD/build_tools/_deps/flatbuffers-build/flatc" >> "$GITHUB_ENV"
+          build_tools/_deps/flatbuffers-build/flatc --version
+
+      - name: Install uv (required by scripts/validate_toolchain.sh)
+        # uv is not preinstalled on ubuntu-24.04 runners; pipx is.
+        run: |
+          pipx install uv
+          uv --version
 
       - name: Run Toolchain Validation
         run: |
@@ -64,6 +73,7 @@ jobs:
 
       - name: "P3: Run Tests — ASAN + UBSAN"
         run: |
+          set -o pipefail  # without it, tee hides a failing ctest
           cd build_asan && ctest --output-on-failure -V 2>&1 | tee /tmp/ctest_asan.log
           echo "P3 ASAN+UBSAN: all tests passed."
 
@@ -96,6 +106,7 @@ jobs:
 
       - name: "P4: Run Tests — TSAN"
         run: |
+          set -o pipefail  # without it, tee hides a failing ctest
           cd build_tsan && ctest --output-on-failure -V 2>&1 | tee /tmp/ctest_tsan.log
           echo "P4 TSAN: all tests passed — zero races."
 
