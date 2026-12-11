@@ -186,9 +186,12 @@ void BinanceFeedListener::cleanup_connection() noexcept {
         SSL_free(ssl_);
         ssl_ = nullptr;
     }
-    if (fd_ >= 0) {
-        ::close(fd_);
-        fd_ = -1;
+    {
+        std::lock_guard<std::mutex> lk(fd_mu_);
+        if (fd_ >= 0) {
+            ::close(fd_);
+            fd_ = -1;
+        }
     }
 #endif
 }
@@ -213,7 +216,10 @@ bool BinanceFeedListener::perform_tls_connect() noexcept {
         return false;
     }
 
-    fd_ = ::socket(result->ai_family, result->ai_socktype, result->ai_protocol);
+    {
+        std::lock_guard<std::mutex> lk(fd_mu_);
+        fd_ = ::socket(result->ai_family, result->ai_socktype, result->ai_protocol);
+    }
     if (fd_ < 0) {
         ::freeaddrinfo(result);
         return false;
@@ -234,6 +240,7 @@ bool BinanceFeedListener::perform_tls_connect() noexcept {
 
     if (::connect(fd_, result->ai_addr, result->ai_addrlen) != 0) {
         ::freeaddrinfo(result);
+        std::lock_guard<std::mutex> lk(fd_mu_);
         ::close(fd_);
         fd_ = -1;
         return false;
@@ -600,6 +607,7 @@ int BinanceFeedListener::recv_frame() noexcept {
 void BinanceFeedListener::request_stop() noexcept {
     running_.store(false, std::memory_order_relaxed);
 #if defined(__linux__)
+    std::lock_guard<std::mutex> lk(fd_mu_);
     if (fd_ >= 0) ::shutdown(fd_, SHUT_RDWR);
 #endif
 }

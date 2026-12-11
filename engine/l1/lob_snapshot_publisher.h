@@ -77,10 +77,13 @@ public:
             seq + 1u,
             std::memory_order_seq_cst);
 
-        std::memcpy(
-            buffer.data.payload,
-            &snapshot,
-            sizeof(Top5BidsAsks));
+        // Order the odd sequence before the payload stores (a seq_cst store
+        // does not order later stores on weak memory models).
+        std::atomic_thread_fence(std::memory_order_release);
+
+        // Relaxed atomic word stores: race-free with a concurrent reader
+        // (see engine/core/seqlock_bytes.h). Same fix as EGBOS-V1.
+        egbos::core::seqlock_store_bytes(buffer.data.payload, &snapshot, sizeof(Top5BidsAsks));
 
         std::atomic_thread_fence(std::memory_order_seq_cst);
 

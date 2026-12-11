@@ -45,6 +45,7 @@
 #include <cstring>
 
 #include "market_event_generated.h"
+#include "seqlock_bytes.h"
 #include "spsc_ring.h"
 
 // POSIX SHM / mmap / mlock / mbind headers (Linux)
@@ -96,8 +97,8 @@ inline constexpr std::size_t kShmRegionAlignment = 4096;  // Page-aligned
 namespace egbos::shm {
 
 // Convenience alias — avoids repeating egbos::core::kMaxInstruments below.
-inline constexpr std::size_t kMaxInstruments   = egbos::core::kMaxInstruments;
-inline constexpr std::size_t kPageSize         = egbos::core::kShmRegionAlignment;
+inline constexpr std::size_t kMaxInstruments = egbos::core::kMaxInstruments;
+inline constexpr std::size_t kPageSize = egbos::core::kShmRegionAlignment;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §1  /dev/shm/egbos_market_events  [L0 → L1]
@@ -105,8 +106,8 @@ inline constexpr std::size_t kPageSize         = egbos::core::kShmRegionAlignmen
 //     Spec §6.2 (verbatim): "SPSC ring, 65536 slots × 128B"
 //     Spec §5.2: ring size must be power of 2 (bitmask modulo).
 // ─────────────────────────────────────────────────────────────────────────────
-inline constexpr std::size_t kMarketEventsSlots    = 65536;
-inline constexpr std::size_t kMarketEventsSlotSize = 128;   // bytes per slot
+inline constexpr std::size_t kMarketEventsSlots = 65536;
+inline constexpr std::size_t kMarketEventsSlotSize = 128;  // bytes per slot
 // SPSC Ring Header overhead requires adding ~192 bytes (3 cache lines).
 // We pad to the next page boundary (4096).
 inline constexpr std::size_t kMarketEventsRegionSize =
@@ -115,12 +116,10 @@ inline constexpr const char* kMarketEventsPath = "/egbos_market_events";
 
 // AD-006: ring size must be power of 2. Bitmask modulo depends on this.
 static_assert((kMarketEventsSlots & (kMarketEventsSlots - 1)) == 0,
-    "kMarketEventsSlots must be a power of 2 — "
-    "SpscRing uses bitmask modulo; non-power-of-2 breaks correctness (AD-006)");
-static_assert(kMarketEventsSlots > 0,
-    "kMarketEventsSlots must be non-zero (AD-006)");
-static_assert(kMarketEventsSlotSize > 0,
-    "kMarketEventsSlotSize must be non-zero (AD-006)");
+              "kMarketEventsSlots must be a power of 2 — "
+              "SpscRing uses bitmask modulo; non-power-of-2 breaks correctness (AD-006)");
+static_assert(kMarketEventsSlots > 0, "kMarketEventsSlots must be non-zero (AD-006)");
+static_assert(kMarketEventsSlotSize > 0, "kMarketEventsSlotSize must be non-zero (AD-006)");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §2  /dev/shm/egbos_lob_snapshots  [L1 → L2]
@@ -134,19 +133,18 @@ static_assert(kMarketEventsSlotSize > 0,
 // ─────────────────────────────────────────────────────────────────────────────
 // kLobSnapshotPerInstrumentBytes must be large enough to hold double buffers.
 // Each buffer is 4096 bytes (page size) to allow complex depth.
-inline constexpr std::size_t kLobSnapshotPerBufferBytes = kPageSize; // 4096
-inline constexpr std::size_t kLobSnapshotBuffers        = 2;         // double-buffer
-inline constexpr std::size_t kLobSnapshotPerInstrumentBytes = 
-    (kLobSnapshotPerBufferBytes * kLobSnapshotBuffers) + kPageSize; // Padding for active index
-    
+inline constexpr std::size_t kLobSnapshotPerBufferBytes = kPageSize;  // 4096
+inline constexpr std::size_t kLobSnapshotBuffers = 2;                 // double-buffer
+inline constexpr std::size_t kLobSnapshotPerInstrumentBytes =
+    (kLobSnapshotPerBufferBytes * kLobSnapshotBuffers) + kPageSize;  // Padding for active index
+
 inline constexpr std::size_t kLobSnapshotsRegionSize =
     kMaxInstruments * kLobSnapshotPerInstrumentBytes;
 inline constexpr const char* kLobSnapshotsPath = "/egbos_lob_snapshots";
 
-static_assert(kLobSnapshotsRegionSize > 0,
-    "kLobSnapshotsRegionSize must be non-zero (AD-006)");
+static_assert(kLobSnapshotsRegionSize > 0, "kLobSnapshotsRegionSize must be non-zero (AD-006)");
 static_assert(kLobSnapshotsRegionSize % kPageSize == 0,
-    "kLobSnapshotsRegionSize must be page-aligned for mlock(2) compatibility");
+              "kLobSnapshotsRegionSize must be page-aligned for mlock(2) compatibility");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §3  /dev/shm/egbos_feature_vector  [L2 → L3]  (legacy single-slot)
@@ -158,14 +156,13 @@ static_assert(kLobSnapshotsRegionSize % kPageSize == 0,
 //     The first 8 bytes are the seqlock sequence counter; next 256 bytes
 //     are the feature vector data. Remaining bytes are reserved.
 // ─────────────────────────────────────────────────────────────────────────────
-inline constexpr std::size_t kFeatureVectorBytes      = 256;
-inline constexpr std::size_t kFeatureVectorRegionSize = kPageSize; // page-aligned wrapper
+inline constexpr std::size_t kFeatureVectorBytes = 256;
+inline constexpr std::size_t kFeatureVectorRegionSize = kPageSize;  // page-aligned wrapper
 inline constexpr const char* kFeatureVectorPath = "/egbos_feature_vector";
 
-static_assert(kFeatureVectorBytes > 0,
-    "kFeatureVectorBytes must be non-zero (AD-006)");
+static_assert(kFeatureVectorBytes > 0, "kFeatureVectorBytes must be non-zero (AD-006)");
 static_assert(kFeatureVectorRegionSize >= kFeatureVectorBytes + sizeof(uint64_t),
-    "kFeatureVectorRegionSize must fit sequence counter + feature data");
+              "kFeatureVectorRegionSize must fit sequence counter + feature data");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §3b  /dev/shm/egbos_feature_slots  [L2 → L3]  (per-instrument production ABI)
@@ -198,24 +195,21 @@ static_assert(kFeatureVectorRegionSize >= kFeatureVectorBytes + sizeof(uint64_t)
 //
 // Total region size = kMaxInstruments × kFeatureSlotBytes, page-rounded.
 // ─────────────────────────────────────────────────────────────────────────────
-inline constexpr std::size_t kFeatureSlotPayloadBytes = 448; // feature payload per instrument
-inline constexpr std::size_t kFeatureSlotBytes        = 512; // header(64) + payload(448)
-inline constexpr std::size_t kFeatureRegionSize       =
+inline constexpr std::size_t kFeatureSlotPayloadBytes = 448;  // feature payload per instrument
+inline constexpr std::size_t kFeatureSlotBytes = 512;         // header(64) + payload(448)
+inline constexpr std::size_t kFeatureRegionSize =
     ((kMaxInstruments * kFeatureSlotBytes) + kPageSize - 1) & ~(kPageSize - 1);
 inline constexpr const char* kFeatureSlotsPath = "/egbos_feature_slots";
 
-static_assert(kFeatureSlotPayloadBytes > 0,
-    "kFeatureSlotPayloadBytes must be non-zero (AD-006)");
+static_assert(kFeatureSlotPayloadBytes > 0, "kFeatureSlotPayloadBytes must be non-zero (AD-006)");
 static_assert(kFeatureSlotBytes == 64 + kFeatureSlotPayloadBytes,
-    "kFeatureSlotBytes must equal header(64) + payload");
+              "kFeatureSlotBytes must equal header(64) + payload");
 static_assert(kFeatureSlotBytes % 64 == 0,
-    "kFeatureSlotBytes must be a multiple of 64 (cache-line alignment)");
+              "kFeatureSlotBytes must be a multiple of 64 (cache-line alignment)");
 static_assert(kFeatureRegionSize >= kMaxInstruments * kFeatureSlotBytes,
-    "kFeatureRegionSize must fit all instrument slots");
+              "kFeatureRegionSize must fit all instrument slots");
 static_assert(kFeatureRegionSize % kPageSize == 0,
-    "kFeatureRegionSize must be page-aligned for mlock(2)");
-
-
+              "kFeatureRegionSize must be page-aligned for mlock(2)");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §4  /dev/shm/egbos_position_state  [L3 → L4]
@@ -231,9 +225,9 @@ inline constexpr std::size_t kPositionStateRegionSize = kPageSize;
 inline constexpr const char* kPositionStatePath = "/egbos_position_state";
 
 static_assert(kPositionStateRegionSize >= sizeof(int64_t),
-    "kPositionStateRegionSize must fit at least one int64_t (gross_exposure_)");
+              "kPositionStateRegionSize must fit at least one int64_t (gross_exposure_)");
 static_assert(kPositionStateRegionSize % kPageSize == 0,
-    "kPositionStateRegionSize must be page-aligned for mlock(2) compatibility");
+              "kPositionStateRegionSize must be page-aligned for mlock(2) compatibility");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §5  /dev/shm/egbos_risk_limits  [L4 → L3]
@@ -248,9 +242,9 @@ inline constexpr std::size_t kRiskLimitsRegionSize = kPageSize;
 inline constexpr const char* kRiskLimitsPath = "/egbos_risk_limits";
 
 static_assert(kRiskLimitsRegionSize >= sizeof(int64_t) + sizeof(bool),
-    "kRiskLimitsRegionSize must fit kill_switch (bool) + pos_limit (int64_t)");
+              "kRiskLimitsRegionSize must fit kill_switch (bool) + pos_limit (int64_t)");
 static_assert(kRiskLimitsRegionSize % kPageSize == 0,
-    "kRiskLimitsRegionSize must be page-aligned for mlock(2) compatibility");
+              "kRiskLimitsRegionSize must be page-aligned for mlock(2) compatibility");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §6  /dev/shm/egbos_exec_commands  [L3 → L5]
@@ -258,19 +252,17 @@ static_assert(kRiskLimitsRegionSize % kPageSize == 0,
 //     Spec §6.2 (verbatim): "SPSC ring, 4096 slots × 64B"
 //     Spec §5.2: ring size must be power of 2.
 // ─────────────────────────────────────────────────────────────────────────────
-inline constexpr std::size_t kExecCommandsSlots    = 4096;
-inline constexpr std::size_t kExecCommandsSlotSize = 64;    // bytes per slot
+inline constexpr std::size_t kExecCommandsSlots = 4096;
+inline constexpr std::size_t kExecCommandsSlotSize = 64;  // bytes per slot
 inline constexpr std::size_t kExecCommandsRegionSize =
-    kExecCommandsSlots * kExecCommandsSlotSize;             // 262,144 bytes
+    kExecCommandsSlots * kExecCommandsSlotSize;  // 262,144 bytes
 inline constexpr const char* kExecCommandsPath = "/egbos_exec_commands";
 
 static_assert((kExecCommandsSlots & (kExecCommandsSlots - 1)) == 0,
-    "kExecCommandsSlots must be a power of 2 — "
-    "SpscRing uses bitmask modulo; non-power-of-2 breaks correctness (AD-006)");
-static_assert(kExecCommandsSlots > 0,
-    "kExecCommandsSlots must be non-zero (AD-006)");
-static_assert(kExecCommandsSlotSize > 0,
-    "kExecCommandsSlotSize must be non-zero (AD-006)");
+              "kExecCommandsSlots must be a power of 2 — "
+              "SpscRing uses bitmask modulo; non-power-of-2 breaks correctness (AD-006)");
+static_assert(kExecCommandsSlots > 0, "kExecCommandsSlots must be non-zero (AD-006)");
+static_assert(kExecCommandsSlotSize > 0, "kExecCommandsSlotSize must be non-zero (AD-006)");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §7  /dev/shm/egbos_regime_signal  [L6/L7 → L3]
@@ -281,16 +273,15 @@ static_assert(kExecCommandsSlotSize > 0,
 //     The 1KB payload occupies the first kRegimeSignalBytes bytes.
 //     Remaining bytes in the page are reserved.
 // ─────────────────────────────────────────────────────────────────────────────
-inline constexpr std::size_t kRegimeSignalBytes      = 1024;  // 1 KB payload
+inline constexpr std::size_t kRegimeSignalBytes = 1024;  // 1 KB payload
 inline constexpr std::size_t kRegimeSignalRegionSize = kPageSize;
 inline constexpr const char* kRegimeSignalPath = "/egbos_regime_signal";
 
-static_assert(kRegimeSignalBytes > 0,
-    "kRegimeSignalBytes must be non-zero (AD-006)");
+static_assert(kRegimeSignalBytes > 0, "kRegimeSignalBytes must be non-zero (AD-006)");
 static_assert(kRegimeSignalRegionSize >= kRegimeSignalBytes,
-    "kRegimeSignalRegionSize must fit the 1KB regime signal payload");
+              "kRegimeSignalRegionSize must fit the 1KB regime signal payload");
 static_assert(kRegimeSignalRegionSize % kPageSize == 0,
-    "kRegimeSignalRegionSize must be page-aligned for mlock(2) compatibility");
+              "kRegimeSignalRegionSize must be page-aligned for mlock(2) compatibility");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §8  /dev/shm/egbos_governance_flags  [All layers]
@@ -304,9 +295,9 @@ inline constexpr std::size_t kGovernanceFlagsRegionSize = kPageSize;
 inline constexpr const char* kGovernanceFlagsPath = "/egbos_governance_flags";
 
 static_assert(kGovernanceFlagsRegionSize >= 2 * sizeof(bool),
-    "kGovernanceFlagsRegionSize must fit feed_stale and halt_required");
+              "kGovernanceFlagsRegionSize must fit feed_stale and halt_required");
 static_assert(kGovernanceFlagsRegionSize % kPageSize == 0,
-    "kGovernanceFlagsRegionSize must be page-aligned for mlock(2) compatibility");
+              "kGovernanceFlagsRegionSize must be page-aligned for mlock(2) compatibility");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Protocol structs — overlay on SHM region memory
@@ -334,9 +325,9 @@ struct MarketEventSlot {
     alignas(128) uint8_t data[kMarketEventsSlotSize];
 };
 static_assert(kMarketEventsSlotSize == 128,
-    "MarketEventSlot ABI contract: slot must be exactly 128 bytes");
+              "MarketEventSlot ABI contract: slot must be exactly 128 bytes");
 static_assert(sizeof(egbos::events::RawMarketEvent) == 64,
-    "RawMarketEvent must occupy exactly 64 bytes (lower half of MarketEventSlot)");
+              "RawMarketEvent must occupy exactly 64 bytes (lower half of MarketEventSlot)");
 
 // ── SlotFrameMetadata ─────────────────────────────────────────────────────
 // Occupies bytes 64-127 of MarketEventSlot (upper half).
@@ -357,12 +348,12 @@ struct SlotFrameMetadata {
                                  //   (== RawMarketEvent::sequence_num)
     uint32_t frame_level_index;  // 0-based index of this level within its frame
                                  //   (diagnostic only; not used for gap detection)
-    uint8_t  _reserved[44];      // future use — must be zero
+    uint8_t _reserved[44];       // future use — must be zero
 };
 static_assert(sizeof(SlotFrameMetadata) == 64,
-    "SlotFrameMetadata must be exactly 64 bytes (upper half of MarketEventSlot)");
-static_assert(offsetof(SlotFrameMetadata, first_update_id)   == 0,  "layout check");
-static_assert(offsetof(SlotFrameMetadata, final_update_id)   == 8,  "layout check");
+              "SlotFrameMetadata must be exactly 64 bytes (upper half of MarketEventSlot)");
+static_assert(offsetof(SlotFrameMetadata, first_update_id) == 0, "layout check");
+static_assert(offsetof(SlotFrameMetadata, final_update_id) == 8, "layout check");
 static_assert(offsetof(SlotFrameMetadata, frame_level_index) == 16, "layout check");
 
 // Returns a const reference to the SlotFrameMetadata embedded in a slot.
@@ -381,7 +372,7 @@ using MarketEventsRegion = core::SpscRing<MarketEventSlot, kMarketEventsSlots>;
 // Double-buffered LOB using Seqlocks for wait-free L1 -> L2 read access.
 
 struct LobSnapshotData {
-    alignas(64) uint8_t payload[kLobSnapshotPerBufferBytes - 64]; 
+    alignas(64) uint8_t payload[kLobSnapshotPerBufferBytes - 64];
 };
 
 struct LobSnapshotBuffer {
@@ -407,7 +398,7 @@ struct LobSnapshotsRegion {
 };
 
 static_assert(sizeof(LobSnapshotsRegion) <= kLobSnapshotsRegionSize,
-    "LobSnapshotsRegion exceeds allocated SHM size");
+              "LobSnapshotsRegion exceeds allocated SHM size");
 
 // ── FeatureVectorRegion ────────────────────────────────────────────────────
 //
@@ -439,9 +430,13 @@ struct FeatureVectorRegion {
     void write(const uint8_t* src) noexcept {
         // Phase 1: Mark write in progress — sequence becomes odd.
         sequence.fetch_add(1, std::memory_order_seq_cst);
+        // Order the odd sequence before the data stores (a seq_cst RMW does not
+        // order later stores on weak memory models).
+        std::atomic_thread_fence(std::memory_order_release);
 
-        // Phase 2: Copy feature data into the shared region.
-        std::memcpy(data, src, kFeatureVectorBytes);
+        // Phase 2: Copy feature data into the shared region. Relaxed atomic
+        // word stores: race-free under the C++ memory model (see seqlock_bytes.h).
+        egbos::core::seqlock_store_bytes(data, src, kFeatureVectorBytes);
 
         // Phase 3: Full fence — ensures data copy is visible before sequence
         // increment. seq_cst fence is the strongest barrier; reader's acquire
@@ -458,11 +453,12 @@ struct FeatureVectorRegion {
     // Spins until a consistent snapshot is obtained.
     // Does NOT call malloc/new (GC-E-010).
     void read(uint8_t* dst) const noexcept {
-        uint64_t seq1;
-        uint64_t seq2;
-        do {
+        // for(;;), not do/while: a `continue` inside do/while jumps to the loop
+        // condition, which compared the odd seq1 against the previous pass's
+        // seq2 (or an uninitialised one) and could exit with a torn copy.
+        for (;;) {
             // Observe sequence. Acquire ensures we see the writer's data.
-            seq1 = sequence.load(std::memory_order_acquire);
+            const uint64_t seq1 = sequence.load(std::memory_order_acquire);
 
             // Odd sequence = write in progress. Spin without copying.
             if (seq1 & 1u) {
@@ -472,7 +468,7 @@ struct FeatureVectorRegion {
             // Copy data while sequence is even (write may be in progress
             // on another writer thread — but seqlock has single-writer invariant,
             // so this branch is taken only when a write is not in flight).
-            std::memcpy(dst, data, kFeatureVectorBytes);
+            egbos::core::seqlock_load_bytes(dst, data, kFeatureVectorBytes);
 
             // Acquire fence — ensures the copy above is ordered before the
             // subsequent sequence load.
@@ -480,13 +476,16 @@ struct FeatureVectorRegion {
 
             // Re-read sequence. If it changed, a write occurred during our copy
             // and the data may be torn — retry.
-            seq2 = sequence.load(std::memory_order_acquire);
-        } while (seq1 != seq2);
+            const uint64_t seq2 = sequence.load(std::memory_order_acquire);
+            if (seq1 == seq2) {
+                return;
+            }
+        }
     }
 };
 
-static_assert(sizeof(FeatureVectorRegion) <=  kFeatureVectorRegionSize,
-    "FeatureVectorRegion does not fit in kFeatureVectorRegionSize");
+static_assert(sizeof(FeatureVectorRegion) <= kFeatureVectorRegionSize,
+              "FeatureVectorRegion does not fit in kFeatureVectorRegionSize");
 
 // ── FeatureSlotHeader ─────────────────────────────────────────────────────
 //
@@ -502,46 +501,48 @@ static_assert(sizeof(FeatureVectorRegion) <=  kFeatureVectorRegionSize,
 //   [ 16 – 23]  source_seq     uint64_t  — L2 snapshot sequence that produced these features
 //   [ 24 – 31]  pub_ts_ns      uint64_t  — publication timestamp (CLOCK_MONOTONIC_RAW, ns)
 //   [ 32 – 39]  validity_mask  uint64_t  — bit N=1 ↔ feature N is valid
-//   [ 40 – 43]  payload_bytes        uint32_t    — meaningful bytes in payload (≤ kFeatureSlotPayloadBytes)
-//   [ 44 – 47]  _pad4                uint32_t    — alignment padding, must be 0
-//   [ 48 – 55]  source_event_ts_ns   uint64_t    — L0 ingestion timestamp (CLOCK_MONOTONIC_RAW, ns)
-//   [ 56 – 63]  reserved_b           uint8_t[8]  — must be 0; forward-compatible growth
+//   [ 40 – 43]  payload_bytes        uint32_t    — meaningful bytes in payload (≤
+//   kFeatureSlotPayloadBytes) [ 44 – 47]  _pad4                uint32_t    — alignment padding,
+//   must be 0 [ 48 – 55]  source_event_ts_ns   uint64_t    — L0 ingestion timestamp
+//   (CLOCK_MONOTONIC_RAW, ns) [ 56 – 63]  reserved_b           uint8_t[8]  — must be 0;
+//   forward-compatible growth
 //
 // Field ordering: largest-alignment types first to avoid implicit padding.
 // NOTE: _pad4 at [44–47] is required because uint64_t requires 8-byte alignment;
 //       without it the compiler inserts invisible padding and the struct grows to 72 bytes.
 struct FeatureSlotHeader {
-    std::atomic<uint64_t> sequence{0};   // bytes  0– 7: seqlock counter
-    uint32_t  instrument_id{0};          // bytes  8–11
-    uint8_t   schema_version{0};         // byte  12
-    uint8_t   reserved_a{0};             // byte  13: must be 0
-    uint16_t  payload_count{0};          // bytes 14–15: number of valid features
-    uint64_t  source_seq{0};             // bytes 16–23: L1 snapshot seq that triggered this
-    uint64_t  pub_ts_ns{0};              // bytes 24–31: CLOCK_MONOTONIC_RAW ns
-    uint64_t  validity_mask{0};          // bytes 32–39: bit N=1 → feature N valid
-    uint32_t  payload_bytes{0};          // bytes 40–43: meaningful bytes in payload
-    uint32_t  _pad4{0};                  // bytes 44–47: explicit alignment padding, must be 0
-    uint64_t  source_event_ts_ns{0};     // bytes 48–55: L0 ingestion timestamp (CLOCK_MONOTONIC_RAW, ns)
-    uint8_t   reserved_b[8]{};           // bytes 56–63: must be 0
+    std::atomic<uint64_t> sequence{0};  // bytes  0– 7: seqlock counter
+    uint32_t instrument_id{0};          // bytes  8–11
+    uint8_t schema_version{0};          // byte  12
+    uint8_t reserved_a{0};              // byte  13: must be 0
+    uint16_t payload_count{0};          // bytes 14–15: number of valid features
+    uint64_t source_seq{0};             // bytes 16–23: L1 snapshot seq that triggered this
+    uint64_t pub_ts_ns{0};              // bytes 24–31: CLOCK_MONOTONIC_RAW ns
+    uint64_t validity_mask{0};          // bytes 32–39: bit N=1 → feature N valid
+    uint32_t payload_bytes{0};          // bytes 40–43: meaningful bytes in payload
+    uint32_t _pad4{0};                  // bytes 44–47: explicit alignment padding, must be 0
+    uint64_t source_event_ts_ns{
+        0};                   // bytes 48–55: L0 ingestion timestamp (CLOCK_MONOTONIC_RAW, ns)
+    uint8_t reserved_b[8]{};  // bytes 56–63: must be 0
 };
 
 static_assert(sizeof(FeatureSlotHeader) == 64,
-    "FeatureSlotHeader must be exactly 64 bytes (one cache line)");
+              "FeatureSlotHeader must be exactly 64 bytes (one cache line)");
 static_assert(std::is_standard_layout_v<FeatureSlotHeader>,
-    "FeatureSlotHeader must be standard-layout for safe SHM overlay");
+              "FeatureSlotHeader must be standard-layout for safe SHM overlay");
 static_assert(alignof(FeatureSlotHeader) == alignof(std::atomic<uint64_t>),
-    "FeatureSlotHeader alignment must match atomic<uint64_t>");
-static_assert(offsetof(FeatureSlotHeader, instrument_id)  ==  8, "FeatureSlotHeader layout");
+              "FeatureSlotHeader alignment must match atomic<uint64_t>");
+static_assert(offsetof(FeatureSlotHeader, instrument_id) == 8, "FeatureSlotHeader layout");
 static_assert(offsetof(FeatureSlotHeader, schema_version) == 12, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, reserved_a)     == 13, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, payload_count)  == 14, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, source_seq)     == 16, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, pub_ts_ns)      == 24, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, validity_mask)  == 32, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, payload_bytes)         == 40, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, _pad4)                 == 44, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, source_event_ts_ns)    == 48, "FeatureSlotHeader layout");
-static_assert(offsetof(FeatureSlotHeader, reserved_b)            == 56, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, reserved_a) == 13, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, payload_count) == 14, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, source_seq) == 16, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, pub_ts_ns) == 24, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, validity_mask) == 32, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, payload_bytes) == 40, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, _pad4) == 44, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, source_event_ts_ns) == 48, "FeatureSlotHeader layout");
+static_assert(offsetof(FeatureSlotHeader, reserved_b) == 56, "FeatureSlotHeader layout");
 
 // ── FeatureSlot ───────────────────────────────────────────────────────────
 //
@@ -549,7 +550,8 @@ static_assert(offsetof(FeatureSlotHeader, reserved_b)            == 56, "Feature
 // Provides writer and non-spinning reader APIs.
 //
 // NO dynamic allocation.  NO pointers.  NO floats for prices/quantities.
-// Trivially copyable payload — safe to memcpy under seqlock.
+// Trivially copyable payload. Concurrent seqlock accesses go through
+// seqlock_bytes.h (relaxed atomics), never plain memcpy: that would be a data race.
 struct alignas(64) FeatureSlot {
     FeatureSlotHeader header;
     uint8_t payload[kFeatureSlotPayloadBytes]{};
@@ -561,17 +563,10 @@ struct alignas(64) FeatureSlot {
     // src_payload must point to at least src_payload_bytes bytes.
     // src_payload_bytes must be <= kFeatureSlotPayloadBytes.
     // Returns false if src_payload_bytes > kFeatureSlotPayloadBytes.
-    bool publish(
-        uint32_t  instrument_id,
-        uint8_t   schema_ver,
-        uint64_t  source_seq,
-        uint64_t  pub_ts_ns,
-        uint64_t  source_event_ts_ns,
-        uint64_t  validity_mask,
-        uint16_t  feature_count,
-        const uint8_t* src_payload,
-        uint32_t  src_payload_bytes) noexcept
-    {
+    bool publish(uint32_t instrument_id, uint8_t schema_ver, uint64_t source_seq,
+                 uint64_t pub_ts_ns, uint64_t source_event_ts_ns, uint64_t validity_mask,
+                 uint16_t feature_count, const uint8_t* src_payload,
+                 uint32_t src_payload_bytes) noexcept {
         if (src_payload_bytes > kFeatureSlotPayloadBytes) {
             return false;
         }
@@ -586,27 +581,29 @@ struct alignas(64) FeatureSlot {
         std::atomic_thread_fence(std::memory_order_release);
 
         // Phase 2: write metadata (non-atomic fields — protected by seqlock).
-        header.instrument_id       = instrument_id;
-        header.schema_version      = schema_ver;
-        header.reserved_a          = 0u;
-        header.payload_count       = feature_count;
-        header.source_seq          = source_seq;
-        header.pub_ts_ns           = pub_ts_ns;
-        header.source_event_ts_ns  = source_event_ts_ns;
-        header.validity_mask       = validity_mask;
-        header.payload_bytes       = src_payload_bytes;
-        header._pad4               = 0u;
-        std::memset(header.reserved_b, 0, sizeof(header.reserved_b));
+        // Relaxed atomic stores: race-free with concurrent try_read().
+        using egbos::core::seqlock_store;
+        seqlock_store<uint32_t>(header.instrument_id, instrument_id);
+        seqlock_store<uint8_t>(header.schema_version, schema_ver);
+        seqlock_store<uint8_t>(header.reserved_a, 0u);
+        seqlock_store<uint16_t>(header.payload_count, feature_count);
+        seqlock_store<uint64_t>(header.source_seq, source_seq);
+        seqlock_store<uint64_t>(header.pub_ts_ns, pub_ts_ns);
+        seqlock_store<uint64_t>(header.source_event_ts_ns, source_event_ts_ns);
+        seqlock_store<uint64_t>(header.validity_mask, validity_mask);
+        seqlock_store<uint32_t>(header.payload_bytes, src_payload_bytes);
+        seqlock_store<uint32_t>(header._pad4, 0u);
+        egbos::core::seqlock_zero_bytes(header.reserved_b, sizeof(header.reserved_b));
 
         // Phase 3: write payload.
         if (src_payload && src_payload_bytes > 0) {
-            std::memcpy(payload, src_payload, src_payload_bytes);
+            egbos::core::seqlock_store_bytes(payload, src_payload, src_payload_bytes);
             if (src_payload_bytes < kFeatureSlotPayloadBytes) {
-                std::memset(payload + src_payload_bytes, 0,
-                            kFeatureSlotPayloadBytes - src_payload_bytes);
+                egbos::core::seqlock_zero_bytes(payload + src_payload_bytes,
+                                                kFeatureSlotPayloadBytes - src_payload_bytes);
             }
         } else {
-            std::memset(payload, 0, kFeatureSlotPayloadBytes);
+            egbos::core::seqlock_zero_bytes(payload, kFeatureSlotPayloadBytes);
         }
 
         // Phase 4: full fence then mark write complete — sequence becomes even.
@@ -615,18 +612,11 @@ struct alignas(64) FeatureSlot {
         return true;
     }
 
-    bool publish(
-        uint32_t  instrument_id,
-        uint8_t   schema_ver,
-        uint64_t  source_seq,
-        uint64_t  pub_ts_ns,
-        uint64_t  validity_mask,
-        uint16_t  feature_count,
-        const uint8_t* src_payload,
-        uint32_t  src_payload_bytes) noexcept
-    {
-        return publish(instrument_id, schema_ver, source_seq, pub_ts_ns, 0u,
-                       validity_mask, feature_count, src_payload, src_payload_bytes);
+    bool publish(uint32_t instrument_id, uint8_t schema_ver, uint64_t source_seq,
+                 uint64_t pub_ts_ns, uint64_t validity_mask, uint16_t feature_count,
+                 const uint8_t* src_payload, uint32_t src_payload_bytes) noexcept {
+        return publish(instrument_id, schema_ver, source_seq, pub_ts_ns, 0u, validity_mask,
+                       feature_count, src_payload, src_payload_bytes);
     }
 
     // ── Reader API (L3 DecisionEngine — non-spinning, returns false on torn) ──
@@ -642,78 +632,69 @@ struct alignas(64) FeatureSlot {
     // On success (returns true), all out_* fields are populated from a
     // consistent snapshot.  out_payload must point to kFeatureSlotPayloadBytes
     // bytes of caller-owned storage.
-    [[nodiscard]] bool try_read(
-        uint32_t  expected_instrument_id,
-        uint32_t& out_instrument_id,
-        uint8_t&  out_schema_ver,
-        uint64_t& out_source_seq,
-        uint64_t& out_pub_ts_ns,
-        uint64_t& out_source_event_ts_ns,
-        uint64_t& out_validity_mask,
-        uint16_t& out_payload_count,
-        uint32_t& out_payload_bytes,
-        uint8_t*  out_payload) const noexcept
-    {
+    [[nodiscard]] bool try_read(uint32_t expected_instrument_id, uint32_t& out_instrument_id,
+                                uint8_t& out_schema_ver, uint64_t& out_source_seq,
+                                uint64_t& out_pub_ts_ns, uint64_t& out_source_event_ts_ns,
+                                uint64_t& out_validity_mask, uint16_t& out_payload_count,
+                                uint32_t& out_payload_bytes, uint8_t* out_payload) const noexcept {
         const uint64_t seq1 = header.sequence.load(std::memory_order_acquire);
 
-        if (seq1 == 0u) return false;   // never published
-        if (seq1 & 1u)  return false;   // write in progress
+        if (seq1 == 0u)
+            return false;  // never published
+        if (seq1 & 1u)
+            return false;  // write in progress
 
         // Copy non-atomic metadata.
-        out_instrument_id       = header.instrument_id;
-        out_schema_ver          = header.schema_version;
-        out_source_seq          = header.source_seq;
-        out_pub_ts_ns           = header.pub_ts_ns;
-        out_source_event_ts_ns  = header.source_event_ts_ns;
-        out_validity_mask       = header.validity_mask;
-        out_payload_count       = header.payload_count;
-        out_payload_bytes       = header.payload_bytes;
+        // Relaxed atomic loads: race-free with a concurrent publish().
+        using egbos::core::seqlock_load;
+        out_instrument_id = seqlock_load(header.instrument_id);
+        out_schema_ver = seqlock_load(header.schema_version);
+        out_source_seq = seqlock_load(header.source_seq);
+        out_pub_ts_ns = seqlock_load(header.pub_ts_ns);
+        out_source_event_ts_ns = seqlock_load(header.source_event_ts_ns);
+        out_validity_mask = seqlock_load(header.validity_mask);
+        out_payload_count = seqlock_load(header.payload_count);
+        out_payload_bytes = seqlock_load(header.payload_bytes);
         if (out_payload) {
-            std::memcpy(out_payload, payload, kFeatureSlotPayloadBytes);
+            egbos::core::seqlock_load_bytes(out_payload, payload, kFeatureSlotPayloadBytes);
         }
 
         std::atomic_thread_fence(std::memory_order_acquire);
         const uint64_t seq2 = header.sequence.load(std::memory_order_acquire);
 
-        if (seq1 != seq2) return false; // torn — write happened during copy
+        if (seq1 != seq2)
+            return false;  // torn — write happened during copy
 
         if (out_payload_bytes > kFeatureSlotPayloadBytes) {
             return false;
         }
 
         // Reject if instrument_id mismatch (detects slot aliasing bugs).
-        if (out_instrument_id != expected_instrument_id) return false;
+        if (out_instrument_id != expected_instrument_id)
+            return false;
 
         return true;
     }
 
-    [[nodiscard]] bool try_read(
-        uint32_t  expected_instrument_id,
-        uint32_t& out_instrument_id,
-        uint8_t&  out_schema_ver,
-        uint64_t& out_source_seq,
-        uint64_t& out_pub_ts_ns,
-        uint64_t& out_validity_mask,
-        uint16_t& out_payload_count,
-        uint32_t& out_payload_bytes,
-        uint8_t*  out_payload) const noexcept
-    {
+    [[nodiscard]] bool try_read(uint32_t expected_instrument_id, uint32_t& out_instrument_id,
+                                uint8_t& out_schema_ver, uint64_t& out_source_seq,
+                                uint64_t& out_pub_ts_ns, uint64_t& out_validity_mask,
+                                uint16_t& out_payload_count, uint32_t& out_payload_bytes,
+                                uint8_t* out_payload) const noexcept {
         uint64_t dummy_event_ts = 0;
-        return try_read(expected_instrument_id, out_instrument_id, out_schema_ver,
-                        out_source_seq, out_pub_ts_ns, dummy_event_ts,
-                        out_validity_mask, out_payload_count, out_payload_bytes,
-                        out_payload);
+        return try_read(expected_instrument_id, out_instrument_id, out_schema_ver, out_source_seq,
+                        out_pub_ts_ns, dummy_event_ts, out_validity_mask, out_payload_count,
+                        out_payload_bytes, out_payload);
     }
 };
 
 static_assert(sizeof(FeatureSlot) == kFeatureSlotBytes,
-    "FeatureSlot must be exactly kFeatureSlotBytes (512) bytes");
-static_assert(alignof(FeatureSlot) == 64,
-    "FeatureSlot must be 64-byte aligned (cache-line)");
+              "FeatureSlot must be exactly kFeatureSlotBytes (512) bytes");
+static_assert(alignof(FeatureSlot) == 64, "FeatureSlot must be 64-byte aligned (cache-line)");
 static_assert(std::is_standard_layout_v<FeatureSlot>,
-    "FeatureSlot must be standard-layout for safe SHM overlay");
+              "FeatureSlot must be standard-layout for safe SHM overlay");
 static_assert(offsetof(FeatureSlot, payload) == 64,
-    "FeatureSlot::payload must start at byte 64 (after one header cache line)");
+              "FeatureSlot::payload must start at byte 64 (after one header cache line)");
 
 // ── FeatureRegion ─────────────────────────────────────────────────────────
 //
@@ -728,13 +709,11 @@ struct FeatureRegion {
 };
 
 static_assert(sizeof(FeatureRegion) <= kFeatureRegionSize,
-    "FeatureRegion exceeds kFeatureRegionSize — adjust kFeatureRegionSize");
+              "FeatureRegion exceeds kFeatureRegionSize — adjust kFeatureRegionSize");
 static_assert(sizeof(FeatureRegion) == kMaxInstruments * kFeatureSlotBytes,
-    "FeatureRegion size must equal kMaxInstruments * kFeatureSlotBytes");
+              "FeatureRegion size must equal kMaxInstruments * kFeatureSlotBytes");
 static_assert(std::is_standard_layout_v<FeatureRegion>,
-    "FeatureRegion must be standard-layout for safe SHM overlay");
-
-
+              "FeatureRegion must be standard-layout for safe SHM overlay");
 
 // ── PositionStateView ──────────────────────────────────────────────────────
 //
@@ -760,8 +739,8 @@ struct PositionStateView {
 };
 
 static_assert(sizeof(PositionStateView) == kPositionStateRegionSize,
-    "PositionStateView must fill exactly kPositionStateRegionSize bytes "
-    "(reserved field must account for the full page)");
+              "PositionStateView must fill exactly kPositionStateRegionSize bytes "
+              "(reserved field must account for the full page)");
 
 // ── RiskLimitsRegion ───────────────────────────────────────────────────────
 //
@@ -794,17 +773,15 @@ struct RiskLimitsRegion {
     // Exact formula: kRiskLimitsRegionSize - sizeof(int64_t) - sizeof(bool).
     // No implicit padding exists between the two fields above (int64_t first).
     // The static_assert below enforces this on every target platform.
-    uint8_t _reserved[
-        kRiskLimitsRegionSize
-        - sizeof(std::atomic<int64_t>)   // pos_limit: 8 bytes
-        - sizeof(std::atomic<bool>)       // kill_switch: 1 byte
+    uint8_t _reserved[kRiskLimitsRegionSize - sizeof(std::atomic<int64_t>)  // pos_limit: 8 bytes
+                      - sizeof(std::atomic<bool>)                           // kill_switch: 1 byte
     ]{};
 };
 
 static_assert(sizeof(RiskLimitsRegion) == kRiskLimitsRegionSize,
-    "RiskLimitsRegion must fill exactly kRiskLimitsRegionSize bytes. "
-    "If this fires, the _reserved field calculation is wrong — "
-    "check for unexpected compiler padding between members.");
+              "RiskLimitsRegion must fill exactly kRiskLimitsRegionSize bytes. "
+              "If this fires, the _reserved field calculation is wrong — "
+              "check for unexpected compiler padding between members.");
 
 // ── GovernanceFlags ────────────────────────────────────────────────────────
 //
@@ -823,12 +800,11 @@ struct GovernanceFlags {
     std::atomic<bool> halt_required{false};
 
     // Reserved. Do NOT add flags without an ADR.
-    uint8_t _reserved[kGovernanceFlagsRegionSize
-                      - 2 * sizeof(std::atomic<bool>)]{};
+    uint8_t _reserved[kGovernanceFlagsRegionSize - 2 * sizeof(std::atomic<bool>)]{};
 };
 
 static_assert(sizeof(GovernanceFlags) == kGovernanceFlagsRegionSize,
-    "GovernanceFlags must fill exactly kGovernanceFlagsRegionSize bytes");
+              "GovernanceFlags must fill exactly kGovernanceFlagsRegionSize bytes");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // shm_init_all() — Startup initialiser
@@ -859,16 +835,16 @@ namespace {
     char buf[512];
     if (std::strcmp(op, "mbind") == 0) {
         std::snprintf(buf, sizeof(buf),
-            "EGBOS TERMINAL_HALT: shm_init_all() failed during %s on region %s "
-            "(errno=%d). Capital safety enforced — engine will not start. "
-            "NUMA topology diagnostic: check libnuma/numactl configuration or "
-            "kernel NUMA support.\n",
-            op, region, errno);
+                      "EGBOS TERMINAL_HALT: shm_init_all() failed during %s on region %s "
+                      "(errno=%d). Capital safety enforced — engine will not start. "
+                      "NUMA topology diagnostic: check libnuma/numactl configuration or "
+                      "kernel NUMA support.\n",
+                      op, region, errno);
     } else {
         std::snprintf(buf, sizeof(buf),
-            "EGBOS TERMINAL_HALT: shm_init_all() failed during %s on region %s "
-            "(errno=%d). Capital safety enforced — engine will not start.\n",
-            op, region, errno);
+                      "EGBOS TERMINAL_HALT: shm_init_all() failed during %s on region %s "
+                      "(errno=%d). Capital safety enforced — engine will not start.\n",
+                      op, region, errno);
     }
     // write() is async-signal-safe; use it to avoid any buffering.
     (void)::write(STDERR_FILENO, buf, std::strlen(buf));
@@ -878,15 +854,11 @@ namespace {
 // Opens one SHM region: shm_open → ftruncate → mmap → mlock.
 // Returns the mapped address. Aborts on any failure.
 // Does NOT call malloc or new.
-[[nodiscard]] inline void* open_shm_region(
-        const char* path,
-        std::size_t size,
-        bool        writable) noexcept
-{
-    const int flags = writable
-                      ? (O_CREAT | O_RDWR)
-                      : (O_CREAT | O_RDWR);  // Both sides open RDWR at init time;
-                                              // read-only semantics are per-process.
+[[nodiscard]] inline void* open_shm_region(const char* path, std::size_t size,
+                                           bool writable) noexcept {
+    const int flags =
+        writable ? (O_CREAT | O_RDWR) : (O_CREAT | O_RDWR);  // Both sides open RDWR at init time;
+                                                             // read-only semantics are per-process.
     const int fd = ::shm_open(path, flags, S_IRUSR | S_IWUSR);
     if (fd == -1) {
         shm_fatal(path, "shm_open");
@@ -900,13 +872,7 @@ namespace {
     }
 
     // Map into process address space.
-    void* const addr = ::mmap(
-        nullptr,
-        size,
-        PROT_READ | PROT_WRITE,
-        MAP_SHARED,
-        fd,
-        0);
+    void* const addr = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (addr == MAP_FAILED) {
         ::close(fd);
         shm_fatal(path, "mmap");
@@ -934,7 +900,7 @@ namespace {
         // MPOL_PREFERRED = 1, MPOL_MF_MOVE = 2. We hardcode these to avoid
         // including linux/mempolicy.h directly.
         const int mpol_preferred = 1;
-        const int mpol_mf_move   = 2;
+        const int mpol_mf_move = 2;
 
         long ret = ::syscall(__NR_mbind, addr, size, mpol_preferred, nullptr, 0, mpol_mf_move);
         if (ret == -1) {
@@ -956,8 +922,8 @@ namespace {
 struct ShmRegionPointers {
     void* market_events;
     void* lob_snapshots;
-    void* feature_vector;   // legacy single-slot (preserved for compat)
-    void* feature_slots;    // per-instrument production FeatureRegion (§3b)
+    void* feature_vector;  // legacy single-slot (preserved for compat)
+    void* feature_slots;   // per-instrument production FeatureRegion (§3b)
     void* position_state;
     void* risk_limits;
     void* exec_commands;
@@ -974,15 +940,15 @@ inline ShmRegionPointers shm_init_all() noexcept {
 
     ShmRegionPointers ptrs{};
 
-    ptrs.market_events    = open_shm_region(kMarketEventsPath,     kMarketEventsRegionSize,     true);
-    ptrs.lob_snapshots    = open_shm_region(kLobSnapshotsPath,     kLobSnapshotsRegionSize,     true);
-    ptrs.feature_vector   = open_shm_region(kFeatureVectorPath,    kFeatureVectorRegionSize,    true);
-    ptrs.feature_slots    = open_shm_region(kFeatureSlotsPath,     kFeatureRegionSize,          true);
-    ptrs.position_state   = open_shm_region(kPositionStatePath,    kPositionStateRegionSize,    true);
-    ptrs.risk_limits      = open_shm_region(kRiskLimitsPath,       kRiskLimitsRegionSize,       true);
-    ptrs.exec_commands    = open_shm_region(kExecCommandsPath,     kExecCommandsRegionSize,     true);
-    ptrs.regime_signal    = open_shm_region(kRegimeSignalPath,     kRegimeSignalRegionSize,     true);
-    ptrs.governance_flags = open_shm_region(kGovernanceFlagsPath,  kGovernanceFlagsRegionSize,  true);
+    ptrs.market_events = open_shm_region(kMarketEventsPath, kMarketEventsRegionSize, true);
+    ptrs.lob_snapshots = open_shm_region(kLobSnapshotsPath, kLobSnapshotsRegionSize, true);
+    ptrs.feature_vector = open_shm_region(kFeatureVectorPath, kFeatureVectorRegionSize, true);
+    ptrs.feature_slots = open_shm_region(kFeatureSlotsPath, kFeatureRegionSize, true);
+    ptrs.position_state = open_shm_region(kPositionStatePath, kPositionStateRegionSize, true);
+    ptrs.risk_limits = open_shm_region(kRiskLimitsPath, kRiskLimitsRegionSize, true);
+    ptrs.exec_commands = open_shm_region(kExecCommandsPath, kExecCommandsRegionSize, true);
+    ptrs.regime_signal = open_shm_region(kRegimeSignalPath, kRegimeSignalRegionSize, true);
+    ptrs.governance_flags = open_shm_region(kGovernanceFlagsPath, kGovernanceFlagsRegionSize, true);
 
     // All nine regions opened, mapped, and mlocked.
     return ptrs;
@@ -995,19 +961,18 @@ inline ShmRegionPointers shm_init_all() noexcept {
 // will show the new total, making the change intentional-or-bug obvious).
 // ─────────────────────────────────────────────────────────────────────────────
 inline constexpr std::size_t kTotalShmBytes =
-    kMarketEventsRegionSize    +   //  8,388,608 bytes  (65536 × 128)
-    kLobSnapshotsRegionSize    +   //  2,097,152 bytes  (2 × 256 × 4096)
-    kFeatureVectorRegionSize   +   //      4,096 bytes  (legacy single-slot)
-    kFeatureRegionSize         +   //    131,072 bytes  (256 × 512 per-instrument slots)
-    kPositionStateRegionSize   +   //      4,096 bytes
-    kRiskLimitsRegionSize      +   //      4,096 bytes
-    kExecCommandsRegionSize    +   //    262,144 bytes  (4096 × 64)
-    kRegimeSignalRegionSize    +   //      4,096 bytes
-    kGovernanceFlagsRegionSize;    //      4,096 bytes
-                                   // ──────────────────
-                                   // = 10,899,456 bytes (≈ 10.39 MiB) total SHM
+    kMarketEventsRegionSize +    //  8,388,608 bytes  (65536 × 128)
+    kLobSnapshotsRegionSize +    //  2,097,152 bytes  (2 × 256 × 4096)
+    kFeatureVectorRegionSize +   //      4,096 bytes  (legacy single-slot)
+    kFeatureRegionSize +         //    131,072 bytes  (256 × 512 per-instrument slots)
+    kPositionStateRegionSize +   //      4,096 bytes
+    kRiskLimitsRegionSize +      //      4,096 bytes
+    kExecCommandsRegionSize +    //    262,144 bytes  (4096 × 64)
+    kRegimeSignalRegionSize +    //      4,096 bytes
+    kGovernanceFlagsRegionSize;  //      4,096 bytes
+                                 // ──────────────────
+                                 // = 10,899,456 bytes (≈ 10.39 MiB) total SHM
 
-static_assert(kTotalShmBytes > 0,
-    "kTotalShmBytes must be non-zero — all regions accounted for");
+static_assert(kTotalShmBytes > 0, "kTotalShmBytes must be non-zero — all regions accounted for");
 
 }  // namespace egbos::shm

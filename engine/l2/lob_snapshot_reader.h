@@ -98,10 +98,10 @@ public:
                 continue;
             }
 
-            std::memcpy(
-                &out,
-                buffer.data.payload,
-                sizeof(egbos::l1::Top5BidsAsks));
+            // Relaxed atomic word loads: race-free with a concurrent writer
+            // (see engine/core/seqlock_bytes.h). Same fix as EGBOS-V1.
+            egbos::core::seqlock_load_bytes(&out, buffer.data.payload,
+                                            sizeof(egbos::l1::Top5BidsAsks));
 
             std::atomic_thread_fence(std::memory_order_acquire);
 
